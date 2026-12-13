@@ -7,54 +7,29 @@ interface TodoTask {
 
 const STORAGE_KEY = "daylist.tasks";
 
-function getElement<T extends Element>(selector: string): T {
-  const element = document.querySelector<T>(selector);
+function getElement<T extends HTMLElement>(id: string): T {
+  const element = document.getElementById(id);
   if (!element) {
-    throw new Error(`The to-do list could not start because ${selector} is missing.`);
+    throw new Error(`Could not find the page element: ${id}`);
   }
-  return element;
+  return element as T;
 }
 
-const form = getElement<HTMLFormElement>("#task-form");
-const nameInput = getElement<HTMLInputElement>("#task-name");
-const dateInput = getElement<HTMLInputElement>("#task-due-date");
-const taskList = getElement<HTMLUListElement>("#task-list");
-const emptyState = getElement<HTMLDivElement>("#empty-state");
-const taskCount = getElement<HTMLParagraphElement>("#task-count");
-const notice = getElement<HTMLParagraphElement>("#notice");
-
-function isTodoTask(value: unknown): value is TodoTask {
-  if (typeof value !== "object" || value === null) {
-    return false;
-  }
-
-  const task = value as Record<string, unknown>;
-  return (
-    typeof task.id === "string" &&
-    typeof task.name === "string" &&
-    typeof task.dueDate === "string" &&
-    typeof task.completed === "boolean"
-  );
-}
-
-function loadTasks(): TodoTask[] {
-  const savedTasks = localStorage.getItem(STORAGE_KEY);
-  if (savedTasks === null) {
-    return [];
-  }
-
-  const parsed: unknown = JSON.parse(savedTasks);
-  if (!Array.isArray(parsed) || !parsed.every(isTodoTask)) {
-    throw new Error("Saved tasks have an invalid format.");
-  }
-
-  return parsed;
-}
+const form = getElement<HTMLFormElement>("task-form");
+const nameInput = getElement<HTMLInputElement>("task-name");
+const dateInput = getElement<HTMLInputElement>("task-due-date");
+const taskList = getElement<HTMLUListElement>("task-list");
+const emptyState = getElement<HTMLDivElement>("empty-state");
+const taskCount = getElement<HTMLParagraphElement>("task-count");
+const notice = getElement<HTMLParagraphElement>("notice");
 
 let tasks: TodoTask[] = [];
 
 try {
-  tasks = loadTasks();
+  const savedTasks = localStorage.getItem(STORAGE_KEY);
+  if (savedTasks) {
+    tasks = JSON.parse(savedTasks) as TodoTask[];
+  }
 } catch {
   notice.textContent = "Saved tasks could not be read. Add a task to start a new list.";
   notice.classList.add("notice--visible");
@@ -65,57 +40,65 @@ function showNotice(message: string): void {
   notice.classList.add("notice--visible");
 }
 
-function saveTasks(nextTasks: TodoTask[]): boolean {
+function saveTasks(): boolean {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(nextTasks));
-    tasks = nextTasks;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
     notice.textContent = "";
     notice.classList.remove("notice--visible");
     renderTasks();
     return true;
   } catch {
     showNotice("Changes could not be saved. Check your browser storage settings and try again.");
+    renderTasks();
     return false;
   }
 }
 
 function formatDueDate(date: string): string {
-  const [year, month, day] = date.split("-").map(Number);
-  return new Intl.DateTimeFormat(undefined, {
+  return new Date(`${date}T00:00:00`).toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",
     year: "numeric",
-  }).format(new Date(year, month - 1, day));
+  });
 }
 
 function renderTasks(): void {
   taskList.replaceChildren();
-  emptyState.hidden = tasks.length > 0;
-  taskList.hidden = tasks.length === 0;
 
-  const completedCount = tasks.filter((task) => task.completed).length;
-  taskCount.textContent =
-    tasks.length === 0
-      ? "A fresh start begins here."
-      : `${completedCount} of ${tasks.length} ${tasks.length === 1 ? "task" : "tasks"} complete`;
+  if (tasks.length === 0) {
+    emptyState.hidden = false;
+    taskList.hidden = true;
+    taskCount.textContent = "A fresh start begins here.";
+  } else {
+    emptyState.hidden = true;
+    taskList.hidden = false;
+
+    let completedCount = 0;
+    for (const task of tasks) {
+      if (task.completed) {
+        completedCount++;
+      }
+    }
+
+    const taskWord = tasks.length === 1 ? "task" : "tasks";
+    taskCount.textContent = `${completedCount} of ${tasks.length} ${taskWord} complete`;
+  }
 
   for (const task of tasks) {
     const item = document.createElement("li");
-    item.className = `task-item${task.completed ? " task-item--completed" : ""}`;
+    item.className = "task-item";
+    if (task.completed) {
+      item.classList.add("task-item--completed");
+    }
 
     const checkbox = document.createElement("input");
     checkbox.className = "task-checkbox";
     checkbox.type = "checkbox";
     checkbox.checked = task.completed;
-    checkbox.setAttribute("aria-label", `Mark ${task.name} as ${task.completed ? "pending" : "completed"}`);
+    checkbox.setAttribute("aria-label", `Mark ${task.name} as complete or pending`);
     checkbox.addEventListener("change", () => {
-      saveTasks(
-        tasks.map((currentTask) =>
-          currentTask.id === task.id
-            ? { ...currentTask, completed: checkbox.checked }
-            : currentTask,
-        ),
-      );
+      task.completed = checkbox.checked;
+      saveTasks();
     });
 
     const details = document.createElement("div");
@@ -138,7 +121,8 @@ function renderTasks(): void {
     deleteButton.innerHTML =
       '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3" /></svg>';
     deleteButton.addEventListener("click", () => {
-      saveTasks(tasks.filter((currentTask) => currentTask.id !== task.id));
+      tasks = tasks.filter((savedTask) => savedTask.id !== task.id);
+      saveTasks();
     });
 
     item.append(checkbox, details, deleteButton);
@@ -151,6 +135,7 @@ form.addEventListener("submit", (event: SubmitEvent) => {
 
   const name = nameInput.value.trim();
   const dueDate = dateInput.value;
+
   if (!name || !dueDate) {
     showNotice("Please enter a task name and due date.");
     return;
@@ -163,7 +148,8 @@ form.addEventListener("submit", (event: SubmitEvent) => {
     completed: false,
   };
 
-  if (saveTasks([...tasks, newTask])) {
+  tasks.push(newTask);
+  if (saveTasks()) {
     form.reset();
     nameInput.focus();
   }
